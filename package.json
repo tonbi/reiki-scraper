@@ -1,0 +1,15 @@
+{
+  "name": "reiki-scraper",
+  "version": "1.0.0",
+  "description": "福知山市例規集をPDF化するスクレイパー",
+  "main": "scraper.js",
+  "scripts": {
+    "start": "node --max-old-space-size=32768 scraper.js"
+  },
+  "dependencies": {
+    "puppeteer": "latest",
+    "pdf-lib": "latest",
+    "axios": "latest",
+    "cheerio": "latest"
+  }
+}
