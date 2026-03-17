@@ -2,10 +2,12 @@
 
 ## 1. 概要
 
-福知山市公式サイトに掲載されている例規集（条例・規則等の法令集）を自動取得し、タイトルページ・目次付きの1つのPDFファイルにまとめるツールです。
+福知山市公式サイトに掲載されている例規集（条例・規則等の法令集）を自動取得し、タイトルページ・クリック可能な目次付きの1つのPDFファイルにまとめるツールです。
 
 スクレイピング対象サイト:
 https://www.city.fukuchiyama.lg.jp/reiki/reiki_taikei/taikei_default.html
+
+条例数は約1,181件。全4ステップの処理を経て、GoToリンク付き目次を持つ完成PDFを生成します。
 
 ---
 
@@ -16,6 +18,7 @@ https://www.city.fukuchiyama.lg.jp/reiki/reiki_taikei/taikei_default.html
 | Node.js | v18 以上推奨 |
 | npm | v8 以上 |
 | OS | macOS / Linux / Windows |
+| メモリ | 8GB以上推奨（PDF結合時に大量メモリを使用） |
 | ネットワーク | インターネット接続必須（スクレイピングのため） |
 
 ---
@@ -34,8 +37,8 @@ npm install
 
 | パッケージ | 用途 |
 |------------|------|
-| puppeteer | ブラウザ操作・PDF出力 |
-| pdf-lib | 複数PDFの結合 |
+| puppeteer | HeadlessブラウザでPDF生成 |
+| pdf-lib | PDF結合・GoToリンク注釈付与 |
 | axios | HTTPリクエスト（HTML取得） |
 | cheerio | HTML解析（リンク抽出） |
 
@@ -43,36 +46,89 @@ npm install
 
 ## 4. 使い方
 
-### 実行コマンド
+### 基本: 全ステップをまとめて実行
 
 ```bash
-npm start
-# または
-node scraper.js
+npm run build
 ```
 
-### 実行の流れ（コンソール表示）
+`build.js` がオーケストレータとして機能し、スクレイピング → 重複除去 → 目次生成 → PDF結合の4ステップを順番に実行します。
+各ステップは完了済みの場合はスキップされるため、**中断後の再開も安全**です。
 
-```
-福知山市例規集 PDF生成開始
-=== フェーズ1: リンク収集開始 ===
-  処理中: 第1編 ...
-=== フェーズ2: PDF生成開始 ===
-  [1/XXX] ○○条例 を処理中...
-=== フェーズ3: PDF結合開始 ===
-=== 完了 ===
-出力先: /path/to/output/reiki_fukuchiyama.pdf
+---
+
+### 個別実行: 各ステップを単独で動かす
+
+| コマンド | 内容 |
+|----------|------|
+| `npm start` | ステップ1: 条例PDFをスクレイピング生成 |
+| `npm run dedup` | ステップ2: 重複条例PDFを除去・連番振り直し |
+| `npm run generate-toc` | ステップ3: 目次PDF生成 |
+| `npm run merge` | ステップ4: 全PDF結合・目次リンク注釈付与 |
+
+---
+
+### オプション（build.js のみ）
+
+| オプション | 内容 |
+|------------|------|
+| `--force` | 全スキップ条件を無視して全ステップを強制実行 |
+| `--from=scrape` | ステップ1（スクレイピング）から再開 |
+| `--from=dedup` | ステップ2（重複除去）から再開 |
+| `--from=toc` | ステップ3（目次生成）から再開 |
+| `--from=merge` | ステップ4（PDF結合）から再開 |
+
+**使用例:**
+
+```bash
+# 目次生成からやり直す
+node --max-old-space-size=32768 build.js --from=toc
+
+# 全ステップを強制的に最初からやり直す
+node --max-old-space-size=32768 build.js --force
 ```
 
 ---
 
-## 5. 仕様
+### スキップ判定の仕組み
 
-### スクレイピング対象 URL
+`build.js` は以下の条件でステップをスキップします:
 
-- メインページ: `https://www.city.fukuchiyama.lg.jp/reiki/reiki_taikei/taikei_default.html`
-- 編ページ: `r_taikei_01.html` ～ `r_taikei_15.html`（最大15編）
-- 各条例本文: `reiki_honbun` を含む URL
+| ステップ | スキップ条件 |
+|----------|-------------|
+| スクレイピング | `output/pages/` に500件以上PDFがある |
+| 重複除去 | `output/.dedup_done` ファイルが存在する |
+| 目次生成 | `001_toc.pdf` と `toc_entries.json` が両方存在する |
+| PDF結合 | `reiki_fukuchiyama.pdf` が存在する |
+
+---
+
+## 5. 処理フロー詳細
+
+```
+ステップ1: scraper.js（npm start）
+  - メインページ → 15編 → 各章 → 条例URLを収集
+  - Puppeteerで各条例ページをPDF化（5並列）
+  - タイトルページ・目次ページも生成
+  - 既存PDFはスキップ（中断再開対応）
+
+ステップ2: dedup.js（npm run dedup）
+  - output/pages/ 内の重複条例PDFを除去
+  - 同じ条例が複数章からリンクされて重複していた問題を解消
+  - 連番を振り直し
+
+ステップ3: generate_toc.js（npm run generate-toc）
+  - サイト構造（編→章→条例）を再取得（グローバル重複除去あり）
+  - 各条例PDFのページ数を集計してページ番号を計算
+  - 編→章→条例の3階層構造付き目次PDFを生成
+  - 各条例エントリーのクリック位置を toc_entries.json に保存
+
+ステップ4: merge.js（npm run merge）
+  - output/pages/ の全PDFを正しい順序で結合
+    （000_title → 001_toc → 条例群をアルファベット順）
+  - toc_entries.json を読んでGoToリンク注釈を追加
+  - 50件バッチ処理 + 512MBチャンク書き込み（2GB超のPDF対応）
+```
 
 ### PDF仕様
 
@@ -81,31 +137,8 @@ node scraper.js
 | 用紙サイズ | A4 |
 | 上下マージン | 20mm |
 | 左右マージン | 15mm |
-| フォント（タイトル・目次） | 游明朝 / ヒラギノ明朝（日本語明朝体） |
-
-### 処理フロー（3フェーズ）
-
-```
-フェーズ1: リンク収集
-  └─ メインページから「編」リンクを取得
-       └─ 各編ページから「章」リンクを取得
-            └─ 各章ページから条例（reiki_honbun）リンクを取得
-
-フェーズ2: PDF生成（Puppeteer）
-  ├─ タイトルページ（000_title.pdf）
-  ├─ 目次ページ（001_toc.pdf）
-  └─ 各条例ページ（00002_〜.pdf）
-       └─ 失敗時は最大3回リトライ（1秒間隔）
-
-フェーズ3: PDF結合（pdf-lib）
-  └─ 全PDFを1ファイルに結合 → reiki_fukuchiyama.pdf
-```
-
-### サーバー負荷軽減のための待機
-
-- 編・章ページ取得後: 200ms 待機
-- 各条例PDF生成後: 500ms 待機
-- リトライ時: 1000ms 待機
+| フォント | ヒラギノ明朝 / 游明朝（日本語明朝体） |
+| 目次構造 | 編→章→条例の3階層、各エントリーがクリック可能リンク |
 
 ---
 
@@ -113,44 +146,56 @@ node scraper.js
 
 ```
 Reiki/
-├── output/
-│   ├── pages/                    ← 各ページの個別PDFが保存される
-│   │   ├── 000_title.pdf         ← タイトルページ
-│   │   ├── 001_toc.pdf           ← 目次ページ
-│   │   ├── 00002_〜.pdf          ← 各条例ページ（連番）
-│   │   └── ...
-│   └── reiki_fukuchiyama.pdf     ← 最終成果物（全ページ結合済み）
-└── errors.log                    ← エラーログ（発生時のみ）
+├── build.js
+├── scraper.js
+├── dedup.js
+├── generate_toc.js
+├── merge.js
+├── package.json
+├── errors.log                        ← エラー発生時のみ生成
+└── output/
+    ├── .dedup_done                   ← 重複除去完了マーカー
+    ├── toc_entries.json              ← 目次リンク位置データ
+    ├── reiki_fukuchiyama.pdf         ← 最終成果物
+    └── pages/
+        ├── 000_title.pdf             ← タイトルページ
+        ├── 001_toc.pdf               ← 目次ページ
+        └── 00002_〜01182_*.pdf       ← 条例1,181件
 ```
 
 | ファイル | 説明 |
 |----------|------|
 | `output/reiki_fukuchiyama.pdf` | タイトル・目次・全条例を1つにまとめた完成PDF |
-| `output/pages/*.pdf` | 各ページの個別PDF（中間ファイル） |
+| `output/toc_entries.json` | 目次の各エントリーとPDF内クリック位置の対応データ |
+| `output/pages/*.pdf` | 各条例の個別PDF（中間ファイル） |
+| `output/.dedup_done` | 重複除去が完了したことを示すマーカーファイル |
 | `errors.log` | 取得・変換に失敗したURLとエラー内容の記録 |
 
 ---
 
-## 7. エラー対応
+## 7. エラー対応・トラブルシューティング
 
 ### errors.log について
 
-取得や PDF 変換に失敗した場合、プロジェクトルートの `errors.log` に記録されます。
+取得やPDF変換に失敗した場合、プロジェクトルートの `errors.log` に記録されます。
 
 ```
 [2025-10-01T00:00:00.000Z] https://www.city.fukuchiyama.lg.jp/.../xxx.html: エラーメッセージ
 ```
 
-### 途中で中断した場合の再開方法
+### 途中で中断した場合
 
-このツールは **再実行に対応** しています。
-
-- `output/pages/` に既存の PDF ファイルが存在する場合は **スキップ（再生成しない）** されます。
-- 中断した箇所から自動的に再開できます。
+`build.js` はスキップ判定を持つため、**そのまま再実行するだけで続きから再開**できます。
 
 ```bash
-# 中断後、そのまま再実行するだけでOK
-npm start
+npm run build
+```
+
+特定のステップからやり直したい場合は `--from` オプションを使用します。
+
+```bash
+# 目次生成からやり直す例
+node --max-old-space-size=32768 build.js --from=toc
 ```
 
 ### 全件を最初からやり直す場合
@@ -158,5 +203,22 @@ npm start
 ```bash
 # 中間ファイルをすべて削除してからやり直す
 rm -rf output/
-npm start
+npm run build
 ```
+
+### メモリ不足エラーが出る場合
+
+PDF結合ステップ（ステップ4）は大量のメモリを消費します。
+`package.json` の各スクリプトには `--max-old-space-size` オプションで上限を設定済みですが、それでも失敗する場合は他のアプリケーションを終了してから再実行してください。
+
+| スクリプト | メモリ上限 |
+|------------|-----------|
+| `npm run build` | 32GB |
+| `npm start` | 32GB |
+| `npm run merge` | 32GB |
+| `npm run generate-toc` | 8GB |
+| `npm run dedup` | Node.js デフォルト |
+
+### ネットワークエラー・タイムアウトが多い場合
+
+スクレイピング中にネットワークエラーが多発する場合は、一度中断して時間をおいてから再実行してください。既に生成済みのPDFはスキップされるため、無駄な再取得は発生しません。

@@ -330,7 +330,13 @@ async function mergePDFs(pdfFiles) {
     }
 
     const batchPath = path.join(PAGES_DIR, `_batch_${String(batchStart).padStart(5, '0')}.pdf`);
-    fs.writeFileSync(batchPath, await batchPdf.save());
+    const batchData = await batchPdf.save();
+    const batchFd = fs.openSync(batchPath, 'w');
+    const CHUNK_SIZE = 512 * 1024 * 1024;
+    for (let pos = 0; pos < batchData.byteLength; pos += CHUNK_SIZE) {
+      fs.writeSync(batchFd, batchData, pos, Math.min(CHUNK_SIZE, batchData.byteLength - pos));
+    }
+    fs.closeSync(batchFd);
     batchFiles.push(batchPath);
     console.log(`  バッチ結合中... ${Math.min(batchStart + BATCH_SIZE, pdfFiles.length)}/${pdfFiles.length}`);
   }
@@ -345,7 +351,13 @@ async function mergePDFs(pdfFiles) {
     fs.unlinkSync(batchFile); // 中間ファイルを削除
   }
 
-  fs.writeFileSync(FINAL_PDF, await finalPdf.save());
+  const data = await finalPdf.save();
+  const fd = fs.openSync(FINAL_PDF, 'w');
+  const CHUNK_SIZE = 512 * 1024 * 1024; // 512MBずつ書き込み
+  for (let pos = 0; pos < data.byteLength; pos += CHUNK_SIZE) {
+    fs.writeSync(fd, data, pos, Math.min(CHUNK_SIZE, data.byteLength - pos));
+  }
+  fs.closeSync(fd);
   console.log('=== 完了 ===');
   console.log(`出力先: ${FINAL_PDF}`);
 }

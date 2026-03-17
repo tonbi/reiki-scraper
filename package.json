@@ -4,7 +4,11 @@
   "description": "福知山市例規集をPDF化するスクレイパー",
   "main": "scraper.js",
   "scripts": {
-    "start": "node --max-old-space-size=32768 scraper.js"
+    "build": "node --max-old-space-size=32768 build.js",
+    "start": "node --max-old-space-size=32768 scraper.js",
+    "merge": "node --max-old-space-size=32768 merge.js",
+    "dedup": "node dedup.js",
+    "generate-toc": "node --max-old-space-size=8192 generate_toc.js"
   },
   "dependencies": {
     "puppeteer": "latest",
